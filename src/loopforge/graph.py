@@ -144,6 +144,18 @@ def _ctx_texto(state: LoopState) -> str:
         partes.append("LINKS (urls): " + ", ".join(state.contexto.links))
     for fonte in state.contexto.links_conteudo:
         partes.append(f"--- LINK: {fonte.origem} ---\n{fonte.conteudo}")
+    if state.contexto.links_mcp:
+        linhas = [
+            f"- {url} -> use a(s) tool(s) MCP do server: {', '.join(servers)}"
+            for url, servers in state.contexto.links_mcp.items()
+        ]
+        partes.append(
+            "LINKS ACESSÍVEIS VIA MCP: estes links são de serviços que você acessa por "
+            "tool MCP. PREFIRA buscar o conteúdo real via essas tools (ex: página do "
+            "Confluence pelo id/título), pois o download HTTP pode ter parado numa tela "
+            "de login/JS. Não invente conteúdo; se a tool falhar, siga com o que tiver.\n"
+            + "\n".join(linhas)
+        )
     if state.contexto.best_practices_conteudo:
         partes.append("BEST PRACTICES:\n" + state.contexto.best_practices_conteudo)
     return "\n".join(partes)

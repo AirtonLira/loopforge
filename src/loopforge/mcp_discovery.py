@@ -175,6 +175,39 @@ def selecionar_por_contexto(
     return selecionados
 
 
+def mapear_links_mcp(
+    servers: dict[str, Any], links: list[str]
+) -> dict[str, list[str]]:
+    """Para cada link, quais servers MCP conseguem buscá-lo (match por HOST do link).
+
+    Mesma tokenização determinística de ``selecionar_por_contexto``, mas por link e
+    só sobre o HOST da URL (não o objetivo/docs): um link entra no mapa se o host
+    cruza com a assinatura de algum server. Serve para avisar o agente que aquele
+    link é acessível via MCP (ex: link do Confluence -> server ``atlassian``), pra
+    ele buscar o conteúdo real via a tool em vez de confiar no HTTP.
+
+    Args:
+        servers: servers de fato disponíveis (os que o agente recebe as tools).
+        links: URLs do contexto.
+
+    Returns:
+        ``{url: [nomes de server]}`` só para os links que casaram (ordenado, estável).
+    """
+    mapa: dict[str, list[str]] = {}
+    for url in links:
+        host = urlparse(str(url)).hostname or str(url)
+        toks = _tokenizar(host)
+        if not toks:
+            continue
+        casados = sorted(
+            nome for nome, defn in servers.items()
+            if _tokens_de_servidor(nome, defn) & toks
+        )
+        if casados:
+            mapa[str(url)] = casados
+    return mapa
+
+
 async def _probe_real(nome: str, defn: dict[str, Any]) -> bool:
     """Tenta conectar a um server MCP isolado; True se subiu, False se falhou.
 

@@ -21,6 +21,17 @@ def test_skill_perfeita_pontua_1():
     assert detalhes["frontmatter_valido"] == 1.0
 
 
+def test_pesos_que_nao_somam_um_sao_normalizados():
+    # Pesos em escala arbitrária (não somam 1.0): skill perfeita ainda pontua 1.0.
+    cfg = DeterministicoCfg(
+        frontmatter_valido=2, description_tem_trigger=2, dentro_budget=2,
+        refs_existem=2, markdown_valido=2,
+    )
+    art = SkillArtifact(skill_md=SKILL_OK, arquivos=[SkillFile(caminho="references/guia.md", conteudo="x")])
+    score, _ = score_deterministico(art, cfg)
+    assert score == 1.0
+
+
 def test_sem_trigger_perde_o_peso():
     skill = SKILL_OK.replace("Use quando precisar revisar PRs de Python.", "Revisor de PRs.")
     art = SkillArtifact(skill_md=skill, arquivos=[SkillFile(caminho="references/guia.md", conteudo="x")])

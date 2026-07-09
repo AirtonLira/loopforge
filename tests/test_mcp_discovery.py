@@ -7,6 +7,7 @@ from loopforge.config import AppConfig
 from loopforge.mcp_discovery import (
     aplicar_filtros,
     descobrir_mcp_servers,
+    mapear_links_mcp,
     preparar_mcp_config,
     selecionar_por_contexto,
 )
@@ -201,3 +202,26 @@ def test_selecionar_sem_match_retorna_vazio():
     ctx = Contexto(links=["https://suaempresa.atlassian.net/wiki/x"])
     sel = selecionar_por_contexto(servers, ctx, objetivo="agente Slack via Confluence")
     assert sel == {}
+
+
+def test_mapear_links_mcp_casa_host_com_server():
+    # Link do Confluence casa com o server atlassian (token "atlassian"/"confluence");
+    # link sem relação não entra no mapa.
+    servers = {
+        "atlassian": {
+            "command": "uvx",
+            "args": ["mcp-atlassian"],
+            "env": {"CONFLUENCE_URL": "https://acme.atlassian.net/wiki"},
+        }
+    }
+    links = [
+        "https://acme.atlassian.net/wiki/spaces/AKB/pages/123/Guia",
+        "https://exemplo.com/qualquer-artigo",
+    ]
+    mapa = mapear_links_mcp(servers, links)
+    assert mapa == {"https://acme.atlassian.net/wiki/spaces/AKB/pages/123/Guia": ["atlassian"]}
+
+
+def test_mapear_links_mcp_sem_servers_ou_sem_links():
+    assert mapear_links_mcp({}, ["https://acme.atlassian.net/x"]) == {}
+    assert mapear_links_mcp({"atlassian": {"args": ["mcp-atlassian"]}}, []) == {}

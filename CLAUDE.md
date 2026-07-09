@@ -89,18 +89,18 @@ loop:
   score_minimo: 0.8         # threshold de qualidade p/ aprovar a SKILL (0.0–1.0)
   no_progress_paciencia: 2  # iterações sem melhora do melhor score antes de parar
 
-scoring:                    # pesos opcionais (cada grupo deve somar 1.0)
+scoring:                    # pesos opcionais (NÃO precisam somar 1.0 — normalizados na proporção)
   pesos:
     deterministico: 0.30    # peso da camada de checks programáticos
     judge: 0.70             # peso da camada LLM-as-judge
-  deterministico:           # 5 checks (somam 1.0) + budget de linhas
+  deterministico:           # 5 checks (escala livre; normalizados) + budget de linhas
     frontmatter_valido: 0.25
     description_tem_trigger: 0.25
     dentro_budget: 0.20
     refs_existem: 0.15
     markdown_valido: 0.15
     budget_linhas: 500
-  judge:                    # 5 dimensões da rubrica (somam 1.0)
+  judge:                    # 5 dimensões da rubrica (escala livre; normalizados)
     alinhamento_objetivo: 0.30
     discoverability: 0.20
     concisao_clareza: 0.15
@@ -157,8 +157,13 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
 `websearch.{habilitado,provider,agentes,max_results}`,
 `ratelimit.{requisicoes_por_minuto,max_retries}` (defaults 10, 6).
 
-> Validação de pesos estrita: `scoring.pesos`, `scoring.deterministico` (5 checks),
-> `scoring.judge` (5 dimensões) — **cada grupo deve somar 1.0**, senão load levanta `ValidationError`.
+> Validação de pesos frouxa (mudou): `scoring.pesos`, `scoring.deterministico` (5 checks),
+> `scoring.judge` (5 dimensões) **NÃO precisam somar 1.0** — cada camada de scoring
+> (`composite`/`deterministic`/`rubric`) **normaliza pela própria soma dos pesos**, então vale a
+> **proporção** (ex: `3`/`7` == `0.3`/`0.7`) e o `score_final` fica em `0..1`. O que ainda barra o
+> load (`ValidationError`, via `config._pesos_validos`): peso **negativo** ou soma do grupo **≤ 0**
+> (senão a normalização dividiria por zero). Ao mexer num check/dimensão, lembre que o total do grupo
+> não precisa fechar 1.0 — só ser positivo.
 
 > Cada agente usa LLM **diferente** por design — central ao conceito. Não force todos
 > agentes p/ mesmo provider/modelo sem instrução explícita.
@@ -182,10 +187,14 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
 - **Loop com saída garantida** — `decidir_loop` (em `graph.py`) checa **score** (`loop.score_minimo`),
   **teto de iterações** (`loop.max_iteracoes`) **e** estagnação (`loop.no_progress_paciencia`). Sai do
   loop SEMPRE que qualquer um for atingido: `aprovado`, `max_iter` ou `estagnado`.
-- **Métrica híbrida** — score composto: `score_final = pesos.deterministico * det + pesos.judge * jdg`.
-  Camada determinística roda checks programáticos sobre `SkillArtifact`; camada judge é rubrica
-  do Judge (saída tipada `JudgeVerdict`). Sem `best_practices`, dimensão `aderencia_best_practices`
-  dropa, pesos do judge renormalizam.
+- **Métrica híbrida (pesos normalizados por camada)** — score composto:
+  `score_final = (pesos.deterministico * det + pesos.judge * jdg) / (pesos.deterministico + pesos.judge)`.
+  As TRÊS camadas normalizam pela soma dos próprios pesos (`composite.score_composto`,
+  `deterministic.score_deterministico`, `rubric.score_judge`), então os pesos do YAML **não precisam
+  somar 1.0** — conta a proporção, e o score fica em `0..1`. Camada determinística roda checks
+  programáticos sobre `SkillArtifact`; camada judge é rubrica do Judge (saída tipada `JudgeVerdict`).
+  Sem `best_practices`, dimensão `aderencia_best_practices` dropa e os pesos do judge renormalizam
+  (caso particular da normalização geral). `config._pesos_validos` só barra peso negativo ou soma ≤ 0.
 - **Judge calibrado (rigor + baixo ruído)** — como `score_judge` pesa 0.70 do score final, o Judge é o
   maior fator de acurácia do loop. `JUDGE_SYS` (prompts.py) recebe o mesmo `SKILL_RULES` que Plan/Write,
   exige citar trecho concreto como evidência por dimensão, dá âncoras do que cada faixa de nota
@@ -223,6 +232,17 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
   `contexto` muda o MCP usado sem editar `incluir`. `incluir` como lista é **override manual** (ignora o
   dinâmico); `dinamico: false` + `incluir: None` ⇒ todos (legado). Limite conhecido: server relevante
   só pelas DESCRIÇÕES das tools (nome/env não batem) não casa pré-probe — force via `incluir`.
+- **Link do contexto acessível via MCP (aviso pro agente)** — depois que `preparar_mcp_config` resolve
+  quais servers entram, `runner.run_loop` lê o JSON resolvido (`_ler_json(mcp_path)`) e chama
+  `mcp_discovery.mapear_links_mcp(servers, contexto.links)`: pra cada link, cruza o **host da URL** com
+  a **assinatura** de cada server (mesma tokenização de `selecionar_por_contexto`, mas por link e só
+  sobre o host). O resultado (`{url: [servers]}`) vai pra `Contexto.links_mcp` (novo campo em `state.py`),
+  e `graph._ctx_texto` renderiza isso como bloco **"LINKS ACESSÍVEIS VIA MCP"** no prompt: instrui o
+  agente a PREFERIR buscar o conteúdo real via a tool MCP daquele server (ex: página do Confluence pelo
+  id/título) em vez do HTML baixado (que num serviço autenticado é tela de login/JS). É só **dica** —
+  os agentes já recebem as tools do server via a seleção; o download HTTP normal segue como baseline e
+  o LLM decide chamar a tool. Nenhum parsing de URL por provider, nenhuma escrita (respeita o invariante
+  read-only). `links_mcp` vazio (sem MCP ou nenhum host casou) ⇒ bloco não aparece, comportamento antigo.
 - **Read-only nos serviços externos (INVARIANTE, sempre ligado)** — a aplicação só **consulta**
   Jira/Confluence/OpenMetadata e afins via MCP; **nunca cria/edita/apaga** neles. Toda toolset MCP
   passa por `mcp_readonly.filtro_readonly` (em `builder._toolsets_para`) antes de chegar ao agente:

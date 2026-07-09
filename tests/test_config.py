@@ -27,7 +27,54 @@ def test_load_config_minimo_aplica_defaults(tmp_path):
     assert cfg.scoring.deterministico.budget_linhas == 500
 
 
-def test_pesos_que_nao_somam_um_falham(tmp_path):
+def test_pesos_que_nao_somam_um_sao_aceitos(tmp_path):
+    # Antes falhava; agora pesos em qualquer escala são aceitos (normalizados no scoring).
+    cfg = load_config(_write(tmp_path, """
+        agents:
+          discovery: {model: google-gla:gemini-2.0-flash}
+          plan:      {model: anthropic:claude-opus-4-8}
+          write:     {model: anthropic:claude-opus-4-8}
+          judge:     {model: google-gla:gemini-2.0-flash}
+        skill: {objetivo: "x"}
+        scoring:
+          pesos: {deterministico: 0.5, judge: 0.9}
+    """))
+    assert cfg.scoring.pesos.deterministico == 0.5
+    assert cfg.scoring.pesos.judge == 0.9
+
+
+def test_deterministico_que_nao_soma_um_e_aceito(tmp_path):
+    cfg = load_config(_write(tmp_path, """
+        agents:
+          discovery: {model: google-gla:gemini-2.0-flash}
+          plan:      {model: anthropic:claude-opus-4-8}
+          write:     {model: anthropic:claude-opus-4-8}
+          judge:     {model: google-gla:gemini-2.0-flash}
+        skill:
+          objetivo: "Gerar uma skill de review de PR"
+        scoring:
+          deterministico: {frontmatter_valido: 0.9}
+    """))
+    assert cfg.scoring.deterministico.frontmatter_valido == 0.9
+
+
+def test_judge_que_nao_soma_um_e_aceito(tmp_path):
+    cfg = load_config(_write(tmp_path, """
+        agents:
+          discovery: {model: google-gla:gemini-2.0-flash}
+          plan:      {model: anthropic:claude-opus-4-8}
+          write:     {model: anthropic:claude-opus-4-8}
+          judge:     {model: google-gla:gemini-2.0-flash}
+        skill:
+          objetivo: "Gerar uma skill de review de PR"
+        scoring:
+          judge: {alinhamento_objetivo: 0.9}
+    """))
+    assert cfg.scoring.judge.alinhamento_objetivo == 0.9
+
+
+def test_pesos_negativos_falham(tmp_path):
+    # A normalização exige soma > 0 e pesos não-negativos; peso negativo ainda falha.
     with pytest.raises(ValidationError):
         load_config(_write(tmp_path, """
             agents:
@@ -37,11 +84,11 @@ def test_pesos_que_nao_somam_um_falham(tmp_path):
               judge:     {model: google-gla:gemini-2.0-flash}
             skill: {objetivo: "x"}
             scoring:
-              pesos: {deterministico: 0.5, judge: 0.9}
+              pesos: {deterministico: -0.1, judge: 0.9}
         """))
 
 
-def test_deterministico_que_nao_soma_um_falha(tmp_path):
+def test_pesos_todos_zero_falham(tmp_path):
     with pytest.raises(ValidationError):
         load_config(_write(tmp_path, """
             agents:
@@ -49,25 +96,9 @@ def test_deterministico_que_nao_soma_um_falha(tmp_path):
               plan:      {model: anthropic:claude-opus-4-8}
               write:     {model: anthropic:claude-opus-4-8}
               judge:     {model: google-gla:gemini-2.0-flash}
-            skill:
-              objetivo: "Gerar uma skill de review de PR"
+            skill: {objetivo: "x"}
             scoring:
-              deterministico: {frontmatter_valido: 0.9}
-        """))
-
-
-def test_judge_que_nao_soma_um_falha(tmp_path):
-    with pytest.raises(ValidationError):
-        load_config(_write(tmp_path, """
-            agents:
-              discovery: {model: google-gla:gemini-2.0-flash}
-              plan:      {model: anthropic:claude-opus-4-8}
-              write:     {model: anthropic:claude-opus-4-8}
-              judge:     {model: google-gla:gemini-2.0-flash}
-            skill:
-              objetivo: "Gerar uma skill de review de PR"
-            scoring:
-              judge: {alinhamento_objetivo: 0.9}
+              pesos: {deterministico: 0.0, judge: 0.0}
         """))
 
 

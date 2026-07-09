@@ -13,7 +13,7 @@ from loopforge.context import build_contexto, resolver_objetivo
 from loopforge.env import carregar_env
 from loopforge.graph import build_graph
 from loopforge.logging import get_logger
-from loopforge.mcp_discovery import preparar_mcp_config
+from loopforge.mcp_discovery import _ler_json, mapear_links_mcp, preparar_mcp_config
 from loopforge.persistence import criar_serde, gravar_run_md, gravar_skill
 from loopforge.state import Contexto, LoopState
 
@@ -75,10 +75,6 @@ async def run_loop(
     runs_dir = Path(".loopforge/runs")
     runs_dir.mkdir(parents=True, exist_ok=True)
 
-    estado_inicial = LoopState(
-        objetivo=objetivo, contexto=contexto, config=config
-    )
-
     # MCP: usa config_path explícito ou auto-descobre os servers do Claude Code
     # (filtro incluir/excluir, seleção dinâmica por contexto e probe que descarta
     # servers quebrados). contexto+objetivo alimentam a seleção dinâmica.
@@ -87,10 +83,20 @@ async def run_loop(
     )
     if mcp_path:
         config.mcp.config_path = mcp_path
+        # Marca quais links casam com os servers MCP resolvidos (os mesmos cujas tools
+        # o agente recebe), pra avisá-lo a buscar o conteúdo real via MCP em vez do HTTP.
+        servers = _ler_json(Path(mcp_path)).get("mcpServers") or {}
+        contexto.links_mcp = mapear_links_mcp(servers, contexto.links)
+        if contexto.links_mcp:
+            log.info("links_via_mcp", quantidade=len(contexto.links_mcp))
     agents = build_agents(config)  # carrega as toolsets MCP do arquivo resolvido
     usa_mcp = mcp_path is not None
     if eh_temp:
         Path(mcp_path).unlink(missing_ok=True)  # toolsets já carregadas; não precisa mais
+
+    estado_inicial = LoopState(
+        objetivo=objetivo, contexto=contexto, config=config
+    )
 
     async with AsyncSqliteSaver.from_conn_string(str(runs_dir / "loopforge.sqlite")) as checkpointer:
         checkpointer.serde = criar_serde()  # registra nossos tipos -> sem WARNINGs de msgpack

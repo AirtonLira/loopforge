@@ -59,15 +59,17 @@ loop:
 
 # -----------------------------------------------------------------------------
 # 4. SCORING (OPCIONAL — defaults abaixo). A métrica que decide aprovar/repetir.
-#    score_final = pesos.deterministico * score_det + pesos.judge * score_judge
-#    Cada bloco soma 1.0 internamente. Exemplos numéricos no README.
+#    score_final = (pesos.deterministico * score_det + pesos.judge * score_judge) / soma(pesos)
+#    Os pesos NÃO precisam somar 1.0: cada bloco é normalizado pela própria soma, então vale a
+#    proporção (ex: 3/7 == 0.3/0.7) e o score fica em 0..1. Só não pode peso negativo nem soma 0.
+#    Exemplos numéricos no README.
 # -----------------------------------------------------------------------------
 scoring:
   pesos:
     deterministico: 0.30      # peso da camada de checks programáticos (reprodutível, ~grátis)
     judge: 0.70               # peso da camada LLM-as-judge (julgamento semântico)
 
-  deterministico:             # 5 checks (somam 1.0); cada um produz 0..1
+  deterministico:             # 5 checks (escala livre, normalizados); cada um produz 0..1
     frontmatter_valido: 0.25      # YAML do frontmatter parseia e tem name + description
     description_tem_trigger: 0.25 # description contém gatilho ("Use when…/Use quando…")
     dentro_budget: 0.20           # SKILL.md dentro do teto de linhas (concisão)
@@ -75,7 +77,7 @@ scoring:
     markdown_valido: 0.15         # markdown bem-formado
     budget_linhas: 500            # teto de linhas do SKILL.md p/ o check `dentro_budget`
 
-  judge:                      # 5 dimensões da rubrica (somam 1.0); nota LLM 0..1
+  judge:                      # 5 dimensões da rubrica (escala livre, normalizados); nota LLM 0..1
     alinhamento_objetivo: 0.30        # a skill cumpre o `skill.objetivo`?
     discoverability: 0.20             # qualidade da description/triggers
     concisao_clareza: 0.15            # regra+porquê em vez de imperativo; sem redundância
@@ -87,10 +89,13 @@ scoring:
 #    docs  -> arquivos OU diretórios; o CONTEÚDO é lido e injetado (dir recursivo,
 #             só texto: .md/.txt/.py/.yaml/...; > 200 KB ou binário é ignorado).
 #    links -> URLs; o CORPO é baixado via HTTP e injetado (falha => ignora).
+#             Se o host do link casar com um server MCP disponível (ex: Confluence +
+#             server atlassian), o loop AVISA os agentes p/ buscarem o conteúdo real via
+#             a tool MCP em vez do HTML (que num serviço com login vira tela de login).
 # -----------------------------------------------------------------------------
 contexto:
   docs: []     # ex: ["./docs/arquitetura", "./referencias/guia.md"]
-  links: []    # ex: ["https://docs.python.org/3/library/asyncio.html"]
+  links: []    # ex: ["https://ORG.atlassian.net/wiki/spaces/AKB/pages/123"] (via MCP se houver server)
 
 # -----------------------------------------------------------------------------
 # 6. MCP (opcional) — tools que os agentes chamam AUTONOMAMENTE em runtime

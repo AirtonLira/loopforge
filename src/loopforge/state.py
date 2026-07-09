@@ -20,6 +20,12 @@ class Contexto(BaseModel):
     ``docs`` e ``links`` guardam os identificadores brutos (paths/URLs);
     ``docs_conteudo`` e ``links_conteudo`` guardam o conteúdo já lido/baixado
     dessas fontes, que é o que de fato vai para o prompt dos agentes.
+
+    ``links_mcp`` mapeia ``url -> [servers MCP]`` para os links cujo host casa com
+    um server MCP disponível (ex: link do Confluence -> server ``atlassian``). É uma
+    dica injetada no prompt para o agente PREFERIR buscar o conteúdo real via as
+    tools MCP daquele server em vez de confiar no HTML baixado por HTTP (que num
+    serviço autenticado costuma bater em tela de login/JS).
     """
 
     docs: list[str] = Field(default_factory=list)
@@ -27,6 +33,7 @@ class Contexto(BaseModel):
     best_practices_conteudo: str | None = None
     docs_conteudo: list[FonteConteudo] = Field(default_factory=list)
     links_conteudo: list[FonteConteudo] = Field(default_factory=list)
+    links_mcp: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class Abordagem(BaseModel):

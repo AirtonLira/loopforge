@@ -198,7 +198,7 @@ uv run loopforge run --config config.yaml \
 |---|---|
 | `contexto.docs` (arquivo) | O **conteúdo do arquivo** é lido (UTF-8) e injetado. |
 | `contexto.docs` (diretório) | Percorrido **recursivamente**; lê só arquivos de texto (`.md`, `.txt`, `.py`, `.yaml`, ...). Ignora binários, ocultos e arquivos > 200 KB. |
-| `contexto.links` | O **corpo da URL** é baixado via HTTP e injetado. Link que falhar (rede/404) é ignorado — o loop segue sem ele. |
+| `contexto.links` | O **corpo da URL** é baixado via HTTP e injetado. Link que falhar (rede/404) é ignorado — o loop segue sem ele. **Se o host do link casar com um server MCP disponível** (ex: link do Confluence + server `atlassian`), o loop também **avisa os agentes** para buscarem o conteúdo real via a tool MCP daquele server, em vez de confiar no HTML baixado (que num serviço autenticado costuma ser tela de login). Ver seção "MCP" abaixo. |
 | `skill.best_practices` | O **conteúdo** da SKILL apontada é injetado **e** pontuado pelo Judge (`aderencia_best_practices`). |
 
 Ou seja: para um arquivo de referência **influenciar de verdade** o Discovery/Plan, basta colocá-lo em
@@ -294,6 +294,15 @@ Formato do JSON = `mcpServers` (o mesmo do Claude Desktop/Cursor/Claude Code):
 - As conexões MCP são abertas no início do run e fechadas no fim (gerenciadas pelo runner). Na
   auto-descoberta, os servers mesclados vão para um arquivo temporário (0600) que é apagado logo
   após carregar as tools.
+- **Link do contexto acessível via MCP.** Depois de resolver quais servers entram, o loop cruza o
+  **host de cada `contexto.links`** com a assinatura desses servers (mesma tokenização determinística
+  da seleção por contexto). Todo link que casar é anotado e vira uma **dica no prompt** dos agentes:
+  _"este link é de um serviço que você acessa por tool MCP — prefira buscar o conteúdo real via a
+  tool (ex: a página do Confluence pelo id/título) em vez de confiar no HTML baixado por HTTP"_. É só
+  um aviso: os agentes já têm as tools daquele server e decidem chamá-las. O download HTTP normal
+  continua acontecendo como baseline. Exemplo: passar `--link https://ORG.atlassian.net/wiki/...`
+  com o server `atlassian` disponível faz o Discovery/Plan/Write buscarem a página via Confluence,
+  contornando a tela de login que um GET puro pegaria.
 
 ---
 
@@ -371,7 +380,8 @@ espelha a recomendação oficial da Anthropic de medir *invocação* + *qualidad
 
 ### Camada determinística — `scoring.deterministico` (peso 0.30)
 
-Checks programáticos; cada um produz `0..1`. `score_det` = soma ponderada (pesos somam 1.0):
+Checks programáticos; cada um produz `0..1`. `score_det` = soma ponderada **normalizada pela soma
+dos pesos** (não precisam somar 1.0 — vale a proporção; os valores abaixo são só os defaults):
 
 | Check | Peso | Significado | Como pontua |
 |-------|------|-------------|-------------|
@@ -386,7 +396,7 @@ Checks programáticos; cada um produz `0..1`. `score_det` = soma ponderada (peso
 ### Camada LLM-judge — `scoring.judge` (peso 0.70)
 
 O agente **Judge** devolve nota `0..1` por dimensão (structured output tipado via PydanticAI).
-`score_judge` = média ponderada (pesos somam 1.0):
+`score_judge` = média ponderada **normalizada pela soma dos pesos** (não precisam somar 1.0):
 
 | Dimensão | Peso | Significado |
 |----------|------|-------------|
@@ -428,6 +438,13 @@ Com `loop.score_minimo: 0.8` → `0.86 ≥ 0.8` → **aprovado**, loop encerra e
 Se fosse `0.74`, voltaria pro Plan com o feedback do Judge (até `max_iteracoes` ou estagnação).
 
 > Todos os pesos e o `budget_linhas` são **configuráveis** no YAML — ajuste o rigor sem tocar no código.
+
+> **Pesos não precisam somar 1.0.** Cada grupo (`scoring.pesos`, `scoring.deterministico`,
+> `scoring.judge`) é **normalizado pela própria soma** na hora de pontuar — o que conta é a
+> **proporção** entre os pesos, não a escala. Então `deterministico: 3 / judge: 7` produz o mesmo
+> resultado que `0.3 / 0.7`, e o `score_final` continua em `0..1`. Regras de validação que sobraram:
+> nenhum peso pode ser **negativo** e a soma de cada grupo tem que ser **> 0** (senão a normalização
+> dividiria por zero) — só nesses casos o load levanta `ValidationError`.
 
 ---
 

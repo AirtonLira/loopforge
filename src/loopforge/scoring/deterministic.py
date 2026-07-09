@@ -71,11 +71,17 @@ def score_deterministico(
     tem_heading = bool(re.search(r"^#\s", skill_md, re.MULTILINE))
     detalhes["markdown_valido"] = 1.0 if (fm is not None and tem_heading) else 0.0
 
-    score = (
+    ponderado = (
         cfg.frontmatter_valido * detalhes["frontmatter_valido"]
         + cfg.description_tem_trigger * detalhes["description_tem_trigger"]
         + cfg.dentro_budget * detalhes["dentro_budget"]
         + cfg.refs_existem * detalhes["refs_existem"]
         + cfg.markdown_valido * detalhes["markdown_valido"]
     )
-    return score, detalhes
+    # Normaliza pela soma dos pesos: eles não precisam somar 1.0 no YAML (o que conta é
+    # a proporção). Mantém o score em 0..1 mesmo com pesos em qualquer escala.
+    soma_pesos = (
+        cfg.frontmatter_valido + cfg.description_tem_trigger + cfg.dentro_budget
+        + cfg.refs_existem + cfg.markdown_valido
+    )
+    return ponderado / soma_pesos, detalhes

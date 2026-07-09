@@ -28,3 +28,11 @@ def test_score_judge_sem_best_practices_renormaliza():
 
 def test_score_composto_do_exemplo_do_readme():
     assert score_composto(0.902, 0.840, PesosCfg()) == pytest.approx(0.8586, abs=1e-4)
+
+
+def test_score_composto_normaliza_pesos_que_nao_somam_um():
+    # deterministico=3, judge=7 (soma 10) equivale a 0.3/0.7 -> mesmo score, em 0..1.
+    pesos = PesosCfg(deterministico=3, judge=7)
+    esperado = score_composto(0.902, 0.840, PesosCfg(deterministico=0.3, judge=0.7))
+    assert score_composto(0.902, 0.840, pesos) == pytest.approx(esperado)
+    assert 0.0 <= score_composto(1.0, 1.0, pesos) <= 1.0

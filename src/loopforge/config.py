@@ -13,11 +13,19 @@ from loopforge.logging import get_logger
 _log = get_logger("config")
 
 
-def _soma_um(valores: list[float], rotulo: str) -> None:
-    """Valida que uma lista de pesos soma ~1.0 (tolerância 1e-6)."""
-    total = sum(valores)
-    if abs(total - 1.0) > 1e-6:
-        raise ValueError(f"{rotulo}: pesos devem somar 1.0, somaram {total:.4f}")
+def _pesos_validos(valores: list[float], rotulo: str) -> None:
+    """Valida um grupo de pesos: nenhum negativo e soma > 0.
+
+    Os pesos NÃO precisam somar 1.0 — o scoring normaliza cada grupo pela própria
+    soma na hora de pontuar (ver ``composite``/``deterministic``/``rubric``). Assim
+    o usuário pode declarar pesos em qualquer escala (ex: ``3``/``7`` ou
+    ``0.5``/``0.9``) que a proporção relativa é o que conta. Exigimos só que sejam
+    não-negativos e somem mais que zero (senão a normalização dividiria por zero).
+    """
+    if any(v < 0 for v in valores):
+        raise ValueError(f"{rotulo}: pesos não podem ser negativos")
+    if sum(valores) <= 0:
+        raise ValueError(f"{rotulo}: a soma dos pesos deve ser > 0")
 
 
 class ModelCfg(BaseModel):
@@ -75,7 +83,7 @@ class PesosCfg(BaseModel):
 
     @model_validator(mode="after")
     def _checa(self) -> PesosCfg:
-        _soma_um([self.deterministico, self.judge], "scoring.pesos")
+        _pesos_validos([self.deterministico, self.judge], "scoring.pesos")
         return self
 
 
@@ -89,7 +97,7 @@ class DeterministicoCfg(BaseModel):
 
     @model_validator(mode="after")
     def _checa(self) -> DeterministicoCfg:
-        _soma_um(
+        _pesos_validos(
             [self.frontmatter_valido, self.description_tem_trigger, self.dentro_budget,
              self.refs_existem, self.markdown_valido],
             "scoring.deterministico",
@@ -106,7 +114,7 @@ class JudgeCfg(BaseModel):
 
     @model_validator(mode="after")
     def _checa(self) -> JudgeCfg:
-        _soma_um(
+        _pesos_validos(
             [self.alinhamento_objetivo, self.discoverability, self.concisao_clareza,
              self.completude, self.aderencia_best_practices],
             "scoring.judge",
