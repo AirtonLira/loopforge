@@ -48,7 +48,7 @@ def _executar(config: str, doc: list[str] | None, link: list[str] | None, verbos
                 "[red]Provider de LLM limitou as requisições (HTTP 429).[/red] Mesmo "
                 "com os retries, o limite persistiu — provável cota diária do free tier. "
                 "Opções: aumentar [bold]ratelimit.max_retries[/bold], baixar "
-                "[bold]ratelimit.requisicoes_por_minuto[/bold] e [bold]loop.max_iteracoes[/bold], "
+                "[bold]ratelimit.requisicoes_por_segundo[/bold] e [bold]loop.max_iteracoes[/bold], "
                 "trocar de modelo/provider, ou adicionar créditos no OpenRouter."
             )
         else:

@@ -125,7 +125,7 @@ websearch:                  # opcional; tool de busca na web dada aos agentes
   max_results: 5            # teto por busca (1..20)
 
 ratelimit:                  # opcional; resiliência às APIs dos providers
-  requisicoes_por_minuto: 10  # default 10; teto RPM GLOBAL (camada HTTP), p/ não estourar 429
+  requisicoes_por_segundo: 10  # default 10; teto RPS GLOBAL (camada HTTP), p/ não estourar 429. Aceita fração (ex: 0.5)
   max_retries: 6              # default 6; reenvia em 429/5xx (respeita Retry-After). 0 = sem retry
 ```
 
@@ -140,9 +140,16 @@ ratelimit:                  # opcional; resiliência às APIs dos providers
 > `OpenAIChatModel` (endpoint OpenAI-compatible): `nvidia:` (NVIDIA NIM, API gratuita em
 > `build.nvidia.com`, lê `NVIDIA_API_KEY`) e `litellm:` (LiteLLM Proxy self-hosted, sem endpoint
 > fixo, lê `LITELLM_BASE_URL` obrigatória + `LITELLM_API_KEY` opcional — proxy sem `master_key` não
-> exige chave). `_precisa_cliente_rate_limited` decide se monta o `http_client` compartilhado (RPM +
-> retries) olhando esses mesmos prefixos. `run_loop` carrega `.env`
-> via `loopforge.env.carregar_env` (override=False; shell vence). São API keys (cobrança por token),
+> exige chave). `_precisa_cliente_rate_limited` decide se monta o `http_client` compartilhado (RPS +
+> retries) olhando esses mesmos prefixos. **Gotcha comum:** `LITELLM_BASE_URL` é a URL (`http://...`),
+> `LITELLM_API_KEY` é a chave (`sk-...`) — invertidos no `.env`, o client tenta conectar num host
+> inválido e falha com erro de conexão em vez da mensagem de "variável ausente" (`ValueError` só
+> dispara se a var estiver *vazia*, não se o valor estiver errado). `run_loop` (CLI) **e**
+> `graph_app.py` (entrypoint do `langgraph dev`) carregam `.env`
+> via `loopforge.env.carregar_env` (override=False; shell vence) antes de montar os agentes — os dois
+> pontos de entrada precisam chamar isso, senão modelos `litellm:`/`nvidia:` quebram por variável
+> ausente mesmo com `.env` correto (import de `graph_app.py` roda no module-load do LangGraph Studio,
+> antes de qualquer código de `runner.py`). São API keys (cobrança por token),
 > não a assinatura Pro/Max — **por design, o loopforge não suporta autenticar via login/OAuth do
 > Claude Code/claude.ai** (`CLAUDE_CODE_OAUTH_TOKEN` ou similar): usar credenciais de assinatura em
 > ferramenta de terceiros viola os Termos de Serviço da Anthropic e está bloqueado no servidor deles
@@ -155,7 +162,7 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
 `mcp.auto` (default true), `mcp.dinamico` (default true), `mcp.config_path` (override opcional), `mcp.agentes`,
 `mcp.judge_verificacao` (default false),
 `websearch.{habilitado,provider,agentes,max_results}`,
-`ratelimit.{requisicoes_por_minuto,max_retries}` (defaults 10, 6).
+`ratelimit.{requisicoes_por_segundo,max_retries}` (defaults 10, 6).
 
 > Validação de pesos frouxa (mudou): `scoring.pesos`, `scoring.deterministico` (5 checks),
 > `scoring.judge` (5 dimensões) **NÃO precisam somar 1.0** — cada camada de scoring
@@ -255,22 +262,25 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
   `tools=`. Default: DuckDuckGo (sem key), 4 agentes. **Cuidado em teste:** `TestModel` chama TODA tool
   registrada — então nos testes que rodam agentes via TestModel, ponha `websearch.habilitado: False`
   senão dispara request real à rede. Tavily degrada suave (sem key/sem dep `tavily-python` ⇒ tool omitida).
-- **Rate limit + retries (providers free)** — `ratelimit.requisicoes_por_minuto` (default 10) limita
-  as chamadas às APIs dos providers na **camada HTTP**, não por nó: `ratelimit.criar_cliente_rate_limited`
-  cria um `httpx.AsyncClient` com event hook de request, compartilhado pelos 4 agentes em `build_agents`,
-  então o teto é **global** (soma das chamadas dos nós **+ os loops de tool-calling**, que o controle por
-  nó não veria). `ratelimit.max_retries` (default 6) é passado ao `AsyncOpenAI` (via `_async_openai`) p/
-  reenviar em 429/5xx respeitando o `Retry-After` — sobe a resiliência a 429 **transitório** (modelo free
-  saturado upstream), mas **não** resolve cota diária estourada. Tudo isso só vale pros modelos montados
-  internamente (`openrouter:`/`nvidia:`); os prefixos nativos do PydanticAI (`anthropic:`/`google-gla:`)
-  não recebem o cliente. Sem `OPENROUTER_API_KEY`, `openrouter:` cai de volta na string nativa (sem rate
-  limit/retries custom) — preserva build sem chaves em teste. Na CLI, um 429 que esgota os retries é
-  capturado em `cli._executar` e encerra limpo (sem traceback), com dica de como ajustar.
+- **Rate limit + retries (providers free)** — `ratelimit.requisicoes_por_segundo` (default 10, aceita
+  fração — ex.: `0.5` = 1 req a cada 2s) limita as chamadas às APIs dos providers na **camada HTTP**, não
+  por nó: `ratelimit.criar_cliente_rate_limited` cria um `httpx.AsyncClient` com event hook de request
+  (intervalo fixo `1 / rps`), compartilhado pelos 4 agentes em `build_agents`, então o teto é **global**
+  (soma das chamadas dos nós **+ os loops de tool-calling**, que o controle por nó não veria). Medir em
+  RPS (não RPM) casa direto com os limites documentados pelos providers (ex.: 3 req/s no tier-1 da
+  OpenAI) e evita arredondamento grosseiro pra tetos sub-minuto. `ratelimit.max_retries` (default 6) é
+  passado ao `AsyncOpenAI` (via `_async_openai`) p/ reenviar em 429/5xx respeitando o `Retry-After` — sobe
+  a resiliência a 429 **transitório** (modelo free saturado upstream), mas **não** resolve cota diária
+  estourada. Tudo isso só vale pros modelos montados internamente (`openrouter:`/`nvidia:`/`litellm:`); os
+  prefixos nativos do PydanticAI (`anthropic:`/`google-gla:`) não recebem o cliente. Sem
+  `OPENROUTER_API_KEY`, `openrouter:` cai de volta na string nativa (sem rate limit/retries custom) —
+  preserva build sem chaves em teste. Na CLI, um 429 que esgota os retries é capturado em `cli._executar`
+  e encerra limpo (sem traceback), com dica de como ajustar.
 - **Delay por agente (anti-sobrecarga)** — `agents.<nome>.delay_segundos` (default 0) é uma pausa
   (`asyncio.sleep`) aplicada em `graph._executar_agente` ANTES de cada chamada daquele nó ao LLM.
-  Diferente do `ratelimit` (RPM, global, só camada HTTP dos modelos custom), o delay vale p/
+  Diferente do `ratelimit` (RPS, global, só camada HTTP dos modelos custom), o delay vale p/
   **qualquer** provider, inclusive os nativos (`anthropic:`/`google-gla:`). Use p/ espaçar as chamadas
-  e não saturar o provider sem mexer no RPM global.
+  e não saturar o provider sem mexer no RPS global.
 - **Logs por estágio** — `graph._executar_agente` loga `estagio_inicio` (nó/`agente`, `modelo`,
   iteração, delay e prompt resumido por `_resumir`, truncado) antes de chamar o LLM e `estagio_fim`
   depois; cada nó loga seu `*_ok` com um resumo do retorno. Não remova o `estagio_inicio` ao refatorar —

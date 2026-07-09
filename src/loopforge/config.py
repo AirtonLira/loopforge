@@ -33,7 +33,7 @@ class ModelCfg(BaseModel):
 
     ``delay_segundos``: pausa (em segundos) ANTES de cada chamada deste agente ao
     LLM. Serve para espaçar as requisições e não sobrecarregar o provider —
-    complementa o ``ratelimit`` (que é RPM, global e só na camada HTTP dos modelos
+    complementa o ``ratelimit`` (que é RPS, global e só na camada HTTP dos modelos
     custom). O delay vale para QUALQUER provider, inclusive os nativos
     (``anthropic:``/``google-gla:``). Default 0.0 (sem pausa).
     """
@@ -131,10 +131,11 @@ class ScoringCfg(BaseModel):
 class RateLimitCfg(BaseModel):
     """Controle de requisições às APIs dos providers de LLM.
 
-    ``requisicoes_por_minuto``: teto de RPM aplicado na camada HTTP e GLOBAL (soma
+    ``requisicoes_por_segundo``: teto de RPS aplicado na camada HTTP e GLOBAL (soma
     das chamadas dos 4 agentes, incluindo os loops de tool-calling), batendo com o
     limite por chave do provider. Em especial os modelos ``:free`` do OpenRouter
-    limitam RPM por chave.
+    limitam requisições por chave. Aceita fração (ex.: ``0.5`` = 1 requisição a
+    cada 2s) para providers com teto abaixo de 1 req/s.
 
     ``max_retries``: quantas vezes o SDK reenvia uma chamada que tomou 429/5xx,
     respeitando o ``Retry-After`` do provider. Sobe a resiliência a 429
@@ -142,7 +143,7 @@ class RateLimitCfg(BaseModel):
     — nesse caso a chamada falha mesmo depois dos retries.
     """
 
-    requisicoes_por_minuto: int = Field(default=10, ge=1)
+    requisicoes_por_segundo: float = Field(default=10.0, gt=0)
     max_retries: int = Field(default=6, ge=0)
 
 

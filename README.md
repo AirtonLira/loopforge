@@ -95,6 +95,13 @@ no `model_list` do seu proxy (não o modelo real do provider upstream). Duas env
 
 Ex.: `model: litellm:gpt-4o` com `LITELLM_BASE_URL=http://localhost:4000`.
 
+> **Troubleshooting comum:** `LITELLM_BASE_URL` é a **URL** do proxy (`http://...`), `LITELLM_API_KEY` é
+> a **chave** (`sk-...`) — trocar os dois no `.env` faz o client tentar conectar num host inválido e a
+> chamada falha silenciosamente com erro de conexão, não com a mensagem de "variável ausente". Confira os
+> valores se um modelo `litellm:` não conectar. `loopforge run`/`validate` (CLI) e `langgraph dev`
+> (`graph_app.py`) carregam o `.env` automaticamente antes de montar os agentes — não precisa exportar as
+> variáveis manualmente no shell, exceto se `.env` não existir.
+
 ## Uso
 
 ```bash
@@ -129,7 +136,7 @@ Dois exemplos: [`config.example.yaml`](./config.example.yaml) é o **mínimo** (
 - `agents.{discovery,plan,write,judge}.model` — LLM de cada nó (formato `provider:modelo`).
 - `agents.<nome>.delay_segundos` — **opcional** (default `0`). Pausa em segundos **antes de cada
   chamada** daquele agente ao LLM, para não sobrecarregar o provider. Vale para **qualquer** provider
-  (inclusive `anthropic:`/`google-gla:`), diferente do `ratelimit` que é RPM e só afeta os modelos
+  (inclusive `anthropic:`/`google-gla:`), diferente do `ratelimit` que é RPS e só afeta os modelos
   custom. Ex.: `delay_segundos: 2` faz o nó esperar 2s antes de chamar.
 - `skill.objetivo` — o alvo do loop. Aceita **texto literal OU um path**: se for um arquivo, lê o
   conteúdo; se for um diretório, concatena os `.md` dentro dele. Use arquivo para objetivos longos
@@ -150,8 +157,8 @@ Dois exemplos: [`config.example.yaml`](./config.example.yaml) é o **mínimo** (
 - `websearch.{habilitado,provider,agentes,max_results}` — **opcional**. Por padrão **ligado**
   (DuckDuckGo, sem API key) para os 4 agentes: eles buscam conteúdo atualizado na internet durante o
   loop. Detalhe na seção "Web search" abaixo.
-- `ratelimit.{requisicoes_por_minuto,max_retries}` — **opcional** (defaults **10** e **6**). Teto **global**
-  de RPM (camada HTTP) + retries em 429/5xx. Detalhe na seção "Rate limit" abaixo.
+- `ratelimit.{requisicoes_por_segundo,max_retries}` — **opcional** (defaults **10** e **6**). Teto **global**
+  de RPS (camada HTTP) + retries em 429/5xx. Detalhe na seção "Rate limit" abaixo.
 
 ---
 
@@ -336,16 +343,18 @@ websearch:
 
 ---
 
-## Rate limit (requisições por minuto)
+## Rate limit (requisições por segundo)
 
-Os providers limitam as requisições por minuto por chave — os modelos `:free` do OpenRouter têm limites
-agressivos, e estourar resulta em `429 Too Many Requests` que derruba o loop. O `ratelimit` espaça as
-chamadas para ficar dentro do teto.
+Os providers limitam as requisições por chave — os modelos `:free` do OpenRouter (e proxies LiteLLM
+apontando pra eles) têm limites agressivos, e estourar resulta em `429 Too Many Requests` que derruba o
+loop. O `ratelimit` espaça as chamadas para ficar dentro do teto, medido em **requisições por segundo
+(RPS)** — mais preciso que RPM para tetos baixos (ex.: 3 req/s de tier-1 da OpenAI) e permite fração
+(`0.5` = 1 requisição a cada 2s) para providers ainda mais restritos.
 
 ```yaml
 ratelimit:
-  requisicoes_por_minuto: 10   # default 10
-  max_retries: 6               # default 6
+  requisicoes_por_segundo: 10   # default 10
+  max_retries: 6                # default 6
 ```
 
 - **Global, não por nó.** Um único `.run()` de um agente pode disparar **várias** chamadas HTTP ao
@@ -357,9 +366,9 @@ ratelimit:
 - **Quais modelos.** Vale para os modelos montados internamente (`openrouter:`, `nvidia:` e `litellm:`).
   Os prefixos nativos do PydanticAI (`anthropic:`, `google-gla:`, `openai:`) não recebem o cliente
   limitado — esses providers pagos não costumam ter limites tão apertados.
-- **Quando ainda toma 429:** abaixe `requisicoes_por_minuto` (ex.: 5 ou 3), reduza `loop.max_iteracoes`,
-  troque de modelo/provider, ou adicione créditos no OpenRouter (free tier tem cota diária por chave). Um
-  `429` que esgota os retries encerra o loop com mensagem clara (sem traceback).
+- **Quando ainda toma 429:** abaixe `requisicoes_por_segundo` (ex.: `1` ou `0.5`), reduza
+  `loop.max_iteracoes`, troque de modelo/provider, ou adicione créditos no OpenRouter (free tier tem cota
+  diária por chave). Um `429` que esgota os retries encerra o loop com mensagem clara (sem traceback).
 
 ---
 

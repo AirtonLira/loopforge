@@ -52,7 +52,7 @@ def test_resolver_modelo_openrouter_sem_chave_repassa_string(monkeypatch):
 
 
 def test_resolver_modelo_openrouter_com_chave_e_client_monta_modelo(monkeypatch):
-    """Com chave + http_client, openrouter: vira OpenAIChatModel limitado por RPM."""
+    """Com chave + http_client, openrouter: vira OpenAIChatModel limitado por RPS."""
     import httpx
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-teste")
     client = httpx.AsyncClient()

@@ -1,4 +1,4 @@
-"""Testes do rate limit por minuto (loopforge.ratelimit)."""
+"""Testes do rate limit por segundo (loopforge.ratelimit)."""
 
 import time
 
@@ -9,8 +9,8 @@ from loopforge.config import AppConfig
 from loopforge.ratelimit import _Limiter, criar_cliente_rate_limited
 
 
-def test_config_default_rpm_e_10():
-    """O default de requisicoes_por_minuto é 10 (sem precisar declarar no YAML)."""
+def test_config_default_rps_e_10():
+    """O default de requisicoes_por_segundo é 10 (sem precisar declarar no YAML)."""
     cfg = AppConfig.model_validate({
         "agents": {
             "discovery": {"model": "anthropic:claude-opus-4-8"},
@@ -20,14 +20,14 @@ def test_config_default_rpm_e_10():
         },
         "skill": {"objetivo": "x"},
     })
-    assert cfg.ratelimit.requisicoes_por_minuto == 10
+    assert cfg.ratelimit.requisicoes_por_segundo == 10
     assert cfg.ratelimit.max_retries == 6
 
 
 @pytest.mark.anyio
 async def test_limiter_espaça_as_chamadas():
     """3 acquires com intervalo de 0.1s gastam pelo menos ~2 intervalos (espaçados)."""
-    limiter = _Limiter(rpm=600)  # 60/600 = 0.1s entre chamadas
+    limiter = _Limiter(rps=10)  # 1/10 = 0.1s entre chamadas
     inicio = time.monotonic()
     for _ in range(3):
         await limiter.aguardar()
@@ -37,7 +37,7 @@ async def test_limiter_espaça_as_chamadas():
 
 
 def test_criar_cliente_devolve_async_client_com_hook():
-    """O cliente é um httpx.AsyncClient com event hook de request (onde o RPM age)."""
+    """O cliente é um httpx.AsyncClient com event hook de request (onde o RPS age)."""
     client = criar_cliente_rate_limited(10)
     assert isinstance(client, httpx.AsyncClient)
     assert len(client.event_hooks["request"]) == 1

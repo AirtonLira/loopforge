@@ -1,9 +1,9 @@
-"""Rate limit de requisições por minuto (RPM) para os providers de LLM.
+"""Rate limit de requisições por segundo (RPS) para os providers de LLM.
 
 Os providers (sobretudo os modelos ``:free`` do OpenRouter) impõem um teto de
-requisições por minuto por chave. Um único ``.run()`` de um agente pode disparar
-VÁRIAS chamadas HTTP ao provider (o loop de tool-calling do PydanticAI), então o
-limite tem que ser aplicado na camada HTTP, não por nó do grafo.
+requisições por chave. Um único ``.run()`` de um agente pode disparar VÁRIAS
+chamadas HTTP ao provider (o loop de tool-calling do PydanticAI), então o limite
+tem que ser aplicado na camada HTTP, não por nó do grafo.
 
 A estratégia é um ``httpx.AsyncClient`` compartilhado por todos os agentes, com um
 *event hook* de request que espaça as chamadas. Como o cliente é o mesmo, o teto é
@@ -19,15 +19,15 @@ import httpx
 
 
 class _Limiter:
-    """Espaça as chamadas para no máximo ``rpm`` por minuto (intervalo fixo).
+    """Espaça as chamadas para no máximo ``rps`` por segundo (intervalo fixo).
 
-    Usa um intervalo fixo (``60 / rpm`` segundos) em vez de um token bucket: sem
+    Usa um intervalo fixo (``1 / rps`` segundos) em vez de um token bucket: sem
     rajada, o que é o mais seguro para os limites agressivos dos modelos ``:free``.
     O lock serializa os acquires, então chamadas concorrentes saem espaçadas.
     """
 
-    def __init__(self, rpm: int) -> None:
-        self._intervalo = 60.0 / max(1, rpm)
+    def __init__(self, rps: float) -> None:
+        self._intervalo = 1.0 / max(1e-9, rps)
         self._lock = asyncio.Lock()
         self._proximo = 0.0
 
@@ -43,11 +43,12 @@ class _Limiter:
             self._proximo = agora + self._intervalo
 
 
-def criar_cliente_rate_limited(rpm: int) -> httpx.AsyncClient:
-    """Cria um ``httpx.AsyncClient`` que limita a ``rpm`` requisições por minuto.
+def criar_cliente_rate_limited(rps: float) -> httpx.AsyncClient:
+    """Cria um ``httpx.AsyncClient`` que limita a ``rps`` requisições por segundo.
 
     Args:
-        rpm: teto de requisições por minuto (>= 1).
+        rps: teto de requisições por segundo (> 0; aceita fração, ex.: 0.5 = 1
+            requisição a cada 2s).
 
     Returns:
         Cliente HTTP assíncrono com o limite embutido. Passe o MESMO cliente para
@@ -55,7 +56,7 @@ def criar_cliente_rate_limited(rpm: int) -> httpx.AsyncClient:
         o teto seja compartilhado. O timeout é alto (600s) porque gerações de LLM
         podem demorar.
     """
-    limiter = _Limiter(rpm)
+    limiter = _Limiter(rps)
 
     async def _hook(request: httpx.Request) -> None:  # noqa: ARG001 - assinatura do hook
         await limiter.aguardar()

@@ -59,7 +59,7 @@ def _async_openai(
 ) -> AsyncOpenAI:
     """Monta o cliente OpenAI-compatible com o rate limit e os retries do config.
 
-    O ``http_client`` carrega o rate limit (RPM, ver ``loopforge.ratelimit``);
+    O ``http_client`` carrega o rate limit (RPS, ver ``loopforge.ratelimit``);
     ``max_retries`` controla quantas vezes o SDK reenvia ao tomar 429/5xx,
     respeitando o ``Retry-After`` do provider.
     """
@@ -228,11 +228,11 @@ def build_agents(config: AppConfig) -> AgentsBundle:
         config.agents.write.model,
         config.agents.judge.model,
     ]
-    # Cliente HTTP compartilhado pelos 4 agentes -> o rate limit (RPM) é GLOBAL.
+    # Cliente HTTP compartilhado pelos 4 agentes -> o rate limit (RPS) é GLOBAL.
     # Só é criado se algum modelo for montado aqui (openrouter:/nvidia:); configs
     # 100% nativas (ex: anthropic:) não geram cliente ocioso.
     http_client = (
-        criar_cliente_rate_limited(config.ratelimit.requisicoes_por_minuto)
+        criar_cliente_rate_limited(config.ratelimit.requisicoes_por_segundo)
         if _precisa_cliente_rate_limited(modelos)
         else None
     )

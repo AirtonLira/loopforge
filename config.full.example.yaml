@@ -31,7 +31,7 @@ agents:
     delay_segundos: 0                        # use p/ não sobrecarregar o provider (ex: 2 = espera 2s)
   judge:
     model: anthropic:claude-sonnet-4.6      # avalia a skill (LLM != Write → menos viés)
-    delay_segundos: 0                        # complementa o ratelimit (RPM); default 0 = sem pausa
+    delay_segundos: 0                        # complementa o ratelimit (RPS); default 0 = sem pausa
 
 # -----------------------------------------------------------------------------
 # 2. Objetivo da SKILL + saída + best practices (opcional).
@@ -150,11 +150,12 @@ websearch:
   max_results: 5
 
 # -----------------------------------------------------------------------------
-# 8. RATE LIMIT (opcional) — teto de requisições por minuto às APIs dos providers.
+# 8. RATE LIMIT (opcional) — teto de requisições por segundo às APIs dos providers.
 #    GLOBAL (camada HTTP): soma das chamadas dos 4 agentes + tool loops. Evita o
-#    429 dos modelos :free do OpenRouter. Vale p/ os prefixos openrouter:/nvidia:.
+#    429 dos modelos :free do OpenRouter. Vale p/ os prefixos openrouter:/nvidia:/
+#    litellm:. Aceita fração (ex.: 0.5 = 1 req a cada 2s).
 # -----------------------------------------------------------------------------
 ratelimit:
-  requisicoes_por_minuto: 10   # default 10; baixe (5/3) se continuar batendo 429
+  requisicoes_por_segundo: 10   # default 10; baixe (5/3/0.5) se continuar batendo 429
   max_retries: 6               # default 6; reenvia em 429/5xx (respeita Retry-After).
                                # ajuda no 429 transitório; não resolve cota diária. 0 = sem retry
