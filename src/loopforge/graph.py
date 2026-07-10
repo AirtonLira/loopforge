@@ -234,7 +234,21 @@ async def _executar_agente(
     )
     if delay > 0:
         await asyncio.sleep(delay)
-    res = await agent.run(prompt)
+    try:
+        res = await agent.run(prompt)
+    except IndexError as e:
+        # Provider OpenAI-compatible (openrouter:/nvidia:/litellm:) às vezes devolve
+        # HTTP 200 com "choices": [] (overload/rate-limit no roteador, filtro de
+        # conteúdo, ou erro do upstream no corpo em vez de status HTTP). O PydanticAI
+        # faz response.choices[0] sem checar e estoura um IndexError cru — que nenhum
+        # handler entende, então o loop crashava com traceback. Reembrulhamos como
+        # UnexpectedModelBehavior: o judge_node cai no fallback e os demais nós
+        # encerram limpo pela CLI, com dica acionável (comportamento já existente).
+        raise UnexpectedModelBehavior(
+            f"provider devolveu resposta vazia (sem 'choices') no agente '{nome}' "
+            f"(modelo {modelo}) — provável overload/rate-limit/filtro do endpoint "
+            "OpenAI-compatible; tente outro modelo/provider ou reduza a carga."
+        ) from e
     log.info("estagio_fim", estagio=nome, agente=nome, modelo=modelo, iteracao=iteracao)
     return res
 

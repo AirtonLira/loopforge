@@ -122,6 +122,27 @@ async def test_judge_que_falha_nao_derruba_o_grafo(monkeypatch):
     assert final["score_judge"] == 0.0        # veredito de fallback
 
 
+@pytest.mark.anyio
+async def test_executar_agente_converte_choices_vazio_em_unexpected():
+    """Resposta OpenAI-compatible sem 'choices' (IndexError cru) vira UnexpectedModelBehavior.
+
+    Reproduz o crash real (write_node): o provider devolve HTTP 200 com choices=[]
+    e o PydanticAI estoura IndexError em response.choices[0]. O chokepoint
+    _executar_agente reembrulha para o tipo que os handlers já conhecem (fallback do
+    Judge / saída limpa da CLI), então o loop não crasha mais com traceback.
+    """
+    from pydantic_ai.exceptions import UnexpectedModelBehavior
+
+    from loopforge.graph import _executar_agente
+
+    class _FakeAgent:
+        async def run(self, prompt):
+            raise IndexError("list index out of range")
+
+    with pytest.raises(UnexpectedModelBehavior):
+        await _executar_agente(_FakeAgent(), "write", "nvidia:x", "prompt", 0.0, 1)
+
+
 def test_discovery_texto_inclui_achados_e_fontes():
     """A trilha de pesquisa do Discovery chega ao próximo agente (não evapora)."""
     from loopforge.graph import _discovery_texto
