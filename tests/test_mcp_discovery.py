@@ -10,6 +10,7 @@ from loopforge.mcp_discovery import (
     mapear_links_mcp,
     preparar_mcp_config,
     selecionar_por_contexto,
+    vars_ausentes,
 )
 
 BASE = {
@@ -225,3 +226,45 @@ def test_mapear_links_mcp_casa_host_com_server():
 def test_mapear_links_mcp_sem_servers_ou_sem_links():
     assert mapear_links_mcp({}, ["https://acme.atlassian.net/x"]) == {}
     assert mapear_links_mcp({"atlassian": {"args": ["mcp-atlassian"]}}, []) == {}
+
+
+# --- variáveis de ambiente ${VAR} ----------------------------------------------
+
+def test_vars_ausentes_detecta_placeholder_sem_default():
+    defn = {
+        "command": "uvx",
+        "env": {
+            "CONFLUENCE_URL": "${CONFLUENCE_URL}",
+            "MODO": "${MODO:-read-only}",  # tem default: nunca conta como ausente
+            "FIXO": "valor-literal",
+        },
+    }
+    assert vars_ausentes(defn, env={}) == ["CONFLUENCE_URL"]
+    assert vars_ausentes(defn, env={"CONFLUENCE_URL": "https://x"}) == []
+
+
+@pytest.mark.anyio
+async def test_preparar_descarta_server_sem_env_antes_do_probe(tmp_path, monkeypatch):
+    monkeypatch.delenv("LOOPFORGE_VAR_TESTE_INEXISTENTE", raising=False)
+    home = tmp_path / "home"
+    cwd = tmp_path / "proj"
+    cwd.mkdir(parents=True)
+    _claude_json(home, {"mcpServers": {
+        "quebrado": {"command": "x", "env": {"K": "${LOOPFORGE_VAR_TESTE_INEXISTENTE}"}},
+        "bom": {"command": "ok"},
+    }})
+    sondados = []
+
+    async def prober(nome, defn):
+        sondados.append(nome)
+        return True
+
+    path, eh_temp = await preparar_mcp_config(
+        _cfg({"auto": True, "dinamico": False}), cwd=cwd, home=home, prober=prober
+    )
+    try:
+        assert sondados == ["bom"]  # o server sem env nem chega ao probe
+        conteudo = json.loads(Path(path).read_text(encoding="utf-8"))
+        assert set(conteudo["mcpServers"]) == {"bom"}
+    finally:
+        Path(path).unlink(missing_ok=True)

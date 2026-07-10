@@ -13,8 +13,12 @@ from pydantic_ai.exceptions import (
     UsageLimitExceeded,
 )
 from rich.console import Console
+from rich.table import Table
 
-from loopforge.config import load_config
+from loopforge.advisor import Aviso, avaliar_config, avaliar_resultado
+from loopforge.config import AppConfig, load_config
+from loopforge.context import resolver_objetivo
+from loopforge.env import carregar_env
 from loopforge.logging import setup_logging
 from loopforge.runner import run_loop
 
@@ -25,6 +29,54 @@ app = typer.Typer(
     no_args_is_help=False,
 )
 console = Console()
+
+_ROTULO_SEVERIDADE = {
+    "alta": "[red]ALTA[/red]",
+    "media": "[yellow]MÉDIA[/yellow]",
+    "info": "[cyan]INFO[/cyan]",
+}
+
+
+def _mostrar_avisos(avisos: list[Aviso], titulo: str) -> None:
+    """Imprime os avisos de calibração como tabela Rich (nada se a lista for vazia).
+
+    Args:
+        avisos: avisos do advisor, já ordenados por severidade.
+        titulo: título da tabela.
+    """
+    if not avisos:
+        return
+    tabela = Table(title=titulo, header_style="bold", title_justify="left")
+    tabela.add_column("Nível", no_wrap=True)
+    tabela.add_column("Campo", overflow="fold", max_width=28)
+    tabela.add_column("Problema", overflow="fold")
+    tabela.add_column("Sugestão", overflow="fold")
+    for a in avisos:
+        tabela.add_row(
+            _ROTULO_SEVERIDADE.get(a.severidade, a.severidade),
+            a.campo, a.problema, a.sugestao,
+        )
+    console.print(tabela)
+
+
+def _calibrar_pre_run(config_path: str) -> AppConfig | None:
+    """Roda o advisor de calibração antes do loop; erro aqui nunca bloqueia o run.
+
+    Args:
+        config_path: caminho do YAML.
+
+    Returns:
+        A config carregada (reaproveitada no pós-run), ou None se a config não
+        carregou — nesse caso o ``run_loop`` reporta o erro canônico.
+    """
+    try:
+        carregar_env()  # o check de MCP olha o ambiente; .env precisa estar carregado
+        config = load_config(config_path)
+        avisos = avaliar_config(config, resolver_objetivo(config.skill.objetivo))
+        _mostrar_avisos(avisos, "Calibração da config — ajustes p/ uma skill mais aderente")
+        return config
+    except Exception:  # noqa: BLE001 - advisor é dica, não gate
+        return None
 
 
 def _executar(config: str, doc: list[str] | None, link: list[str] | None, verbose: bool) -> None:
@@ -37,6 +89,7 @@ def _executar(config: str, doc: list[str] | None, link: list[str] | None, verbos
         verbose: ativa log DEBUG.
     """
     setup_logging(verbose=verbose)
+    cfg = _calibrar_pre_run(config)
     try:
         final = asyncio.run(run_loop(config, extra_docs=doc, extra_links=link))
     except (ModelHTTPError, APIStatusError) as e:
@@ -77,6 +130,14 @@ def _executar(config: str, doc: list[str] | None, link: list[str] | None, verbos
         f"[{cor}]Loop encerrado[/{cor}] — status={final.status} "
         f"score_final={final.score_final:.4f} iterações={final.iteracao}"
     )
+    if cfg is not None:
+        try:
+            _mostrar_avisos(
+                avaliar_resultado(final, cfg),
+                "Calibração pós-run — o que ajustar p/ a próxima rodada",
+            )
+        except Exception:  # noqa: BLE001 - dica pós-run nunca derruba um run que terminou
+            pass
 
 
 @app.callback(invoke_without_command=True)
@@ -90,9 +151,17 @@ def main(ctx: typer.Context) -> None:
 def validate(
     config: str = typer.Option(DEFAULT_CONFIG, "--config", "-c", help="Caminho do YAML."),
 ) -> None:
-    """Valida o YAML sem executar o loop."""
-    load_config(config)  # levanta ValidationError/FileNotFoundError se inválido
+    """Valida o YAML sem executar o loop (e mostra os avisos de calibração)."""
+    cfg = load_config(config)  # levanta ValidationError/FileNotFoundError se inválido
     console.print(f"[green]Configuração válida:[/green] {config}")
+    try:
+        carregar_env()
+        avisos = avaliar_config(cfg, resolver_objetivo(cfg.skill.objetivo))
+        _mostrar_avisos(avisos, "Calibração da config — ajustes p/ uma skill mais aderente")
+        if not avisos:
+            console.print("[green]Nenhum ajuste de calibração sugerido.[/green]")
+    except Exception:  # noqa: BLE001 - advisor é dica, não gate
+        pass
 
 
 @app.command()

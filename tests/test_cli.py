@@ -42,6 +42,19 @@ def test_validate_usa_config_yaml_por_padrao(tmp_path, monkeypatch):
     assert res.exit_code == 0
 
 
+def test_validate_mostra_avisos_de_calibracao(tmp_path):
+    corpo = textwrap.dedent(CONFIG_BODY) + textwrap.dedent("""
+        scoring:
+          pesos: {deterministico: 0.7, judge: 0.7}
+    """)
+    p = tmp_path / "config.yaml"
+    p.write_text(corpo, encoding="utf-8")
+    res = runner.invoke(app, ["validate", "--config", str(p)])
+    assert res.exit_code == 0
+    assert "Calibra" in res.stdout  # tabela de calibração apareceu
+    assert "scoring.pesos" in res.stdout.replace("\n", "")
+
+
 def test_run_sem_subcomando_usa_config_yaml(monkeypatch):
     chamado = {}
 

@@ -98,6 +98,35 @@ def aplicar_filtros(
     }
 
 
+# Placeholder de variável de ambiente no formato do Claude Code: ${VAR} exige a
+# variável definida; ${VAR:-default} tem fallback e nunca conta como ausente.
+_PLACEHOLDER_VAR = re.compile(r"\$\{(\w+)(:-[^}]*)?\}")
+
+
+def vars_ausentes(defn: dict[str, Any], env: dict[str, str] | None = None) -> list[str]:
+    """Variáveis ``${VAR}`` referenciadas pela definição e ausentes do ambiente.
+
+    O ``load_mcp_toolsets`` do PydanticAI interpola ``${VAR}`` na carga e levanta
+    erro se a variável não existir — o que derrubaria o server no probe com uma
+    mensagem genérica. Checar antes dá o diagnóstico exato (QUAIS variáveis
+    faltam) sem gastar o probe.
+
+    Args:
+        defn: definição do server (command/args/env/url/...).
+        env: ambiente a consultar (default: ``os.environ``).
+
+    Returns:
+        Nomes das variáveis ausentes, ordenados (vazio se está tudo definido).
+    """
+    ambiente = os.environ if env is None else env
+    texto = json.dumps(defn)
+    return sorted({
+        m.group(1)
+        for m in _PLACEHOLDER_VAR.finditer(texto)
+        if not m.group(2) and m.group(1) not in ambiente
+    })
+
+
 # Tokens genéricos de infra/org que não discriminam um server de outro: viram ruído
 # se entrarem no matching (ex: "suaempresa" está em todo host interno). Mantidos curtos.
 _STOP_TOKENS = frozenset({
@@ -291,10 +320,36 @@ async def preparar_mcp_config(
     if not servers:
         return None, False
 
+    # Fail-fast de ambiente: server com ${VAR} ausente falharia no probe com erro
+    # genérico. Descartar antes dá a mensagem exata (quais variáveis faltam) e
+    # poupa o probe, que sobe processo/conexão de verdade.
+    sem_env = {n: f for n, f in ((n, vars_ausentes(d)) for n, d in servers.items()) if f}
+    for nome, faltam in sem_env.items():
+        log.warning(
+            "mcp_server_sem_env",
+            server=nome,
+            variaveis=faltam,
+            dica="defina essas variáveis no .env (ou no shell) para habilitar este server",
+        )
+    candidatos = {n: d for n, d in servers.items() if n not in sem_env}
+
     probe = prober or _probe_real
-    nomes = list(servers)
-    resultados = await asyncio.gather(*(probe(n, servers[n]) for n in nomes))
-    saudaveis = {n: servers[n] for n, ok in zip(nomes, resultados) if ok}
+    nomes = list(candidatos)
+    resultados = await asyncio.gather(*(probe(n, candidatos[n]) for n in nomes))
+    saudaveis = {n: candidatos[n] for n, ok in zip(nomes, resultados) if ok}
+
+    # Aviso acionável: link do contexto que casa com um server DESCARTADO. Sem esse
+    # server o agente não lê o link via MCP — e o HTTP, num serviço autenticado,
+    # devolve tela de login. Melhor o usuário saber antes de gastar o loop inteiro.
+    motivos = {n: f"faltam variáveis de ambiente: {', '.join(v)}" for n, v in sem_env.items()}
+    motivos |= {n: "falhou no probe (conexão/list_tools)" for n in candidatos if n not in saudaveis}
+    if motivos:
+        links = list(getattr(contexto, "links", []) or [])
+        mapa = mapear_links_mcp({n: servers[n] for n in motivos}, links)
+        for url, nomes_srv in mapa.items():
+            for s in nomes_srv:
+                log.warning("mcp_link_inacessivel", url=url, server=s, motivo=motivos[s])
+
     if not saudaveis:
         log.warning("mcp_nenhum_server_saudavel", descobertos=sorted(servers))
         return None, False

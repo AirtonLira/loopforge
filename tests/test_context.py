@@ -84,6 +84,76 @@ def test_link_que_falha_e_ignorado():
     assert [f.origem for f in ctx.links_conteudo] == ["http://ok"]
 
 
+# --- _fetch_padrao: HTML -> texto, login wall e teto de tamanho ----------------
+
+class _UrlFake:
+    def __init__(self, url):
+        from urllib.parse import urlparse
+        self._url = url
+        self.host = urlparse(url).hostname
+
+    def __str__(self):
+        return self._url
+
+
+class _RespFake:
+    def __init__(self, texto, url_final, content_type="text/html"):
+        self.text = texto
+        self.url = _UrlFake(url_final)
+        self.headers = {"content-type": content_type}
+
+    def raise_for_status(self):
+        pass
+
+
+def _mock_get(monkeypatch, resp):
+    import loopforge.context as ctx
+    monkeypatch.setattr(ctx.httpx, "get", lambda url, **kw: resp)
+
+
+def test_extrair_texto_html_remove_script_style_e_tags():
+    from loopforge.context import _extrair_texto_html
+
+    html = (
+        "<html><head><script>var x=1;</script><style>.a{color:red}</style></head>"
+        "<body><h1>Título</h1><p>Olá <b>mundo</b></p></body></html>"
+    )
+    texto = _extrair_texto_html(html)
+    assert "Título" in texto and "mundo" in texto
+    assert "var x" not in texto and "color:red" not in texto and "<p>" not in texto
+
+
+def test_fetch_redirecionado_para_login_e_descartado(monkeypatch):
+    from loopforge.context import _fetch_padrao
+
+    _mock_get(monkeypatch, _RespFake(
+        "<html>faça login</html>", "https://id.atlassian.com/login?continue=x"
+    ))
+    assert _fetch_padrao("https://acme.atlassian.net/wiki/pagina") is None
+
+
+def test_fetch_mesmo_host_com_login_no_path_nao_e_descartado(monkeypatch):
+    # fail-open: só descarta quando REDIRECIONA para outro host com cara de login.
+    from loopforge.context import _fetch_padrao
+
+    _mock_get(monkeypatch, _RespFake(
+        "conteudo sobre login", "https://docs.exemplo.com/guia-de-login",
+        content_type="text/plain",
+    ))
+    assert _fetch_padrao("https://docs.exemplo.com/guia-de-login") == "conteudo sobre login"
+
+
+def test_fetch_html_vira_texto_e_trunca_no_teto(monkeypatch):
+    from loopforge.context import _MAX_BYTES, _fetch_padrao
+
+    corpo = "<html><body><p>" + ("palavra " * 40_000) + "</p></body></html>"
+    _mock_get(monkeypatch, _RespFake(corpo, "https://docs.exemplo.com/pagina"))
+    texto = _fetch_padrao("https://docs.exemplo.com/pagina")
+    assert texto is not None
+    assert "<p>" not in texto
+    assert len(texto) <= _MAX_BYTES
+
+
 def test_resolver_objetivo_texto_literal():
     from loopforge.context import resolver_objetivo
 

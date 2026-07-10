@@ -127,6 +127,26 @@ uv run langgraph dev
 
 ---
 
+## Calibração automática da config (advisor)
+
+`run` e `validate` passam a config por um **advisor determinístico** (zero chamadas de LLM,
+`src/loopforge/advisor.py`) e mostram na CLI uma tabela com o que dá pra calibrar melhor — nada
+bloqueia a execução, são dicas ordenadas por severidade (`ALTA` distorce o loop, `MÉDIA` limita a
+qualidade, `INFO` é oportunidade):
+
+- **Antes do run:** pesos que inflam o score (determinístico ≥ judge), `budget_linhas` frouxo,
+  `score_minimo` baixo (aprova sem refinar), paciência que nunca dispara, Judge = Write (anti-viés),
+  web search desligado com objetivo pedindo atualidade, `best_practices`/docs apontando pra arquivo
+  inexistente e — o mais silencioso — **link do `contexto` que casa com um server MCP sem as
+  variáveis de ambiente definidas** (o server seria descartado e o agente ficaria com a tela de
+  login do HTTP).
+- **Depois do run:** com base no veredito do Judge e no histórico, aponta o gargalo real — a
+  dimensão pior da rubrica (com o ajuste de config dirigido), loop que parou no teto **ainda
+  melhorando** (aumente `max_iteracoes`), estagnação (troque o modelo do Write/Plan) ou Judge que
+  caiu em fallback (troque o modelo do Judge).
+
+Os mesmos avisos saem como logs estruturados (`calibracao_aviso`/`calibracao_pos_run`).
+
 ## Configuração YAML
 
 Dois exemplos: [`config.example.yaml`](./config.example.yaml) é o **mínimo** (só o essencial;
@@ -205,7 +225,7 @@ uv run loopforge run --config config.yaml \
 |---|---|
 | `contexto.docs` (arquivo) | O **conteúdo do arquivo** é lido (UTF-8) e injetado. |
 | `contexto.docs` (diretório) | Percorrido **recursivamente**; lê só arquivos de texto (`.md`, `.txt`, `.py`, `.yaml`, ...). Ignora binários, ocultos e arquivos > 200 KB. |
-| `contexto.links` | O **corpo da URL** é baixado via HTTP e injetado. Link que falhar (rede/404) é ignorado — o loop segue sem ele. **Se o host do link casar com um server MCP disponível** (ex: link do Confluence + server `atlassian`), o loop também **avisa os agentes** para buscarem o conteúdo real via a tool MCP daquele server, em vez de confiar no HTML baixado (que num serviço autenticado costuma ser tela de login). Ver seção "MCP" abaixo. |
+| `contexto.links` | O **corpo da URL** é baixado via HTTP e injetado. Link que falhar (rede/404) é ignorado — o loop segue sem ele. O corpo passa por três proteções de contexto: **HTML vira texto puro** (markup/script/style fora — só o conteúdo visível entra no prompt), **teto de 200 KB** (trunca com warning `link_truncado`) e **detecção de login wall** (redirecionou pra outro host com cara de tela de login ⇒ descarta com warning `link_login_wall`, em vez de injetar a tela de login como se fosse conteúdo). **Se o host do link casar com um server MCP disponível** (ex: link do Confluence + server `atlassian`), o loop também **avisa os agentes** para buscarem o conteúdo real via a tool MCP daquele server. Ver seção "MCP" abaixo. |
 | `skill.best_practices` | O **conteúdo** da SKILL apontada é injetado **e** pontuado pelo Judge (`aderencia_best_practices`). |
 
 Ou seja: para um arquivo de referência **influenciar de verdade** o Discovery/Plan, basta colocá-lo em
@@ -276,6 +296,11 @@ mcp:
 - **Sem servers, sem drama:** se a allowlist ficar vazia, nenhum server casar/sobreviver ao probe, ou
   `auto: false`, o loop simplesmente **roda sem tools MCP** — não é erro, os agentes trabalham só com
   o objetivo + contexto herdado.
+- **Variável de ambiente faltando = diagnóstico exato:** server que referencia `${VAR}` ausente
+  (ex.: `${CONFLUENCE_URL}` sem `CONFLUENCE_URL` no `.env`) é descartado ANTES do probe com o log
+  `mcp_server_sem_env` listando **quais** variáveis faltam. E se um link do `contexto` casava com um
+  server descartado (env ou probe), o log `mcp_link_inacessivel` avisa que aquele link não será lido
+  via MCP — o advisor da CLI mostra o mesmo aviso antes do run (ver "Calibração automática").
 
 Formato do JSON = `mcpServers` (o mesmo do Claude Desktop/Cursor/Claude Code):
 

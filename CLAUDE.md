@@ -219,9 +219,12 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
   (null/omitido/arquivo inexistente) ⇒ dimensão `aderencia_best_practices` dropa, renormaliza.
 - **MCP autônomo (opcional, auto por padrão)** — `mcp_discovery.preparar_mcp_config` (async): descobre
   servers MCP **locais** da sessão (`descobrir_mcp_servers`: mescla `~/.claude.json` global+projeto e
-  `.mcp.json`), aplica `incluir`/`excluir`, faz **probe** de cada um (conecta isolado **e lista as
+  `.mcp.json`), aplica `incluir`/`excluir`, descarta ANTES do probe server com `${VAR}` ausente
+  no ambiente (`vars_ausentes`; log `mcp_server_sem_env` diz QUAIS faltam — `${VAR:-default}` nunca
+  conta), faz **probe** de cada um (conecta isolado **e lista as
   tools** — mesmo exercício do runtime, então um server que conecta mas erra no `list_tools` também é
-  pego; os que falham são **descartados** — server quebrado nunca derruba o loop), grava JSON
+  pego; os que falham são **descartados** — server quebrado nunca derruba o loop; link do contexto que
+  casava com server descartado gera warning `mcp_link_inacessivel`), grava JSON
   temporário (0600) só com saudáveis,
   injeta em `mcp.config_path`. `mcp.config_path` explícito é override, desliga auto. Agentes em
   `mcp.agentes` recebem toolsets via `load_mcp_toolsets`, chamam em runtime; runner abre/fecha conexões
@@ -295,7 +298,22 @@ Chaves canônicas: `agents.{discovery,plan,write,judge}.model` (+ `.delay_segund
   encerra limpo (sem traceback). `recursion_limit` do grafo é derivado de `loop.max_iteracoes`
   (em `runner._rodar_grafo`) p/ não estourar o default 25 do LangGraph com `max_iteracoes` alto.
 - **Contexto incremental via CLI** — links e diretórios de doc passados na CLI (`--doc`/`--link`)
-  estendem `contexto.docs`/`contexto.links` do YAML. Trate como entrada, não hardcode.
+  estendem `contexto.docs`/`contexto.links` do YAML. Trate como entrada, não hardcode. O download
+  de link (`context._fetch_padrao`) protege o prompt: HTML é reduzido a texto visível
+  (`_extrair_texto_html`, stdlib), o corpo trunca em `_MAX_BYTES` (200 KB, mesmo teto dos docs) e
+  redirect p/ OUTRO host com cara de login (`_MARCA_LOGIN`) é descartado com warning
+  `link_login_wall` — senão a tela de login do Confluence entraria no prompt como "conteúdo".
+- **Advisor de calibração (determinístico, zero LLM)** — `advisor.py`: `avaliar_config` (pré-run)
+  cruza config × objetivo × ambiente; `avaliar_resultado` (pós-run) cruza veredito/histórico/status.
+  A CLI mostra os `Aviso`s (alta/media/info) como tabela Rich no `run` e no `validate` e loga
+  `calibracao_aviso`/`calibracao_pos_run`. NUNCA bloqueia (validação dura fica no schema de
+  `config.py`); exceção do advisor é engolida na CLI. Checks: proporção do peso determinístico
+  > 0.45 (infla score), `budget_linhas` > 500, `score_minimo` < 0.75, paciência ≥ max_iteracoes,
+  judge==write (mesmo provider = info), websearch off c/ objetivo pedindo atualidade,
+  best_practices/docs inexistentes, link do contexto casando com server MCP com `${VAR}` ausente.
+  Pós-run: pior dimensão da rubrica → ajuste dirigido (`_SUGESTAO_POR_DIMENSAO`), max_iter ainda
+  melhorando, estagnação, Judge em fallback. Check novo = função pura, testável em
+  `tests/test_advisor.py`, sem rede/LLM.
 - **`RUN.md` (trilha em disco)** — ao gravar a skill, `persistence.gravar_run_md` materializa um
   `RUN.md` ao lado do `SKILL.md` com a trilha do loop (achados/fontes do Discovery, spec+notas do Plan,
   notas do Write, último veredito do Judge, histórico de scores). É a versão inspecionável/auditável do

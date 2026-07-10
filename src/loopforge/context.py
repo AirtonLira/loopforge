@@ -10,8 +10,11 @@ Resolve, de fato, as fontes de referência declaradas no YAML/CLI:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
@@ -119,22 +122,106 @@ def _coletar_docs(paths: list[str]) -> list[FonteConteudo]:
     return fontes
 
 
+# Redirecionos para telas de autenticação (ex: Confluence -> id.atlassian.com/login):
+# o corpo devolvido é uma tela de login, não o conteúdo — injetá-lo no prompt só
+# desperdiça tokens e confunde os agentes.
+_MARCA_LOGIN = re.compile(r"login|signin|sign-in|authorize", re.IGNORECASE)
+
+
+class _ExtratorTextoHtml(HTMLParser):
+    """Extrai só o texto visível de um HTML (descarta script/style/markup)."""
+
+    _IGNORAR = {"script", "style", "noscript", "template", "svg", "head"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._profundidade_ignorada = 0
+        self.partes: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:  # noqa: ANN001 - assinatura da stdlib
+        if tag in self._IGNORAR:
+            self._profundidade_ignorada += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._IGNORAR and self._profundidade_ignorada:
+            self._profundidade_ignorada -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self._profundidade_ignorada and data.strip():
+            self.partes.append(data.strip())
+
+
+def _extrair_texto_html(html: str) -> str:
+    """Converte HTML em texto puro (economia de tokens no prompt).
+
+    Args:
+        html: corpo HTML bruto.
+
+    Returns:
+        Texto visível (uma linha por bloco); em erro de parse, o HTML original.
+    """
+    parser = _ExtratorTextoHtml()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:  # noqa: BLE001 - HTML malformado não pode derrubar o contexto
+        return html
+    return "\n".join(parser.partes)
+
+
+def _parece_html(texto: str, content_type: str) -> bool:
+    """Detecta HTML pelo content-type ou pelo início do corpo."""
+    if "html" in content_type.lower():
+        return True
+    inicio = texto.lstrip()[:100].lower()
+    return inicio.startswith("<!doctype") or inicio.startswith("<html")
+
+
 def _fetch_padrao(url: str) -> str | None:
     """Baixa o corpo de uma URL via HTTP GET; None em qualquer falha.
+
+    Proteções (o conteúdo vai direto pro prompt de TODOS os agentes em TODA
+    iteração, então lixo aqui custa tokens no loop inteiro):
+
+    - **Login wall**: redirecionamento para outro host com cara de tela de
+      autenticação ⇒ descarta (o agente é avisado a usar MCP via ``links_mcp``).
+    - **HTML → texto**: corpo HTML é reduzido ao texto visível.
+    - **Teto de tamanho**: trunca em ``_MAX_BYTES`` (mesmo teto dos docs).
 
     Args:
         url: endereço a buscar.
 
     Returns:
-        Corpo da resposta como texto, ou None se a requisição falhar.
+        Corpo útil como texto, ou None se a requisição falhar ou for login wall.
     """
     try:
         resp = httpx.get(url, timeout=_TIMEOUT_HTTP, follow_redirects=True)
         resp.raise_for_status()
-        return resp.text
     except httpx.HTTPError as exc:
         log.warning("link_fetch_falhou", url=url, erro=str(exc))
         return None
+
+    host_pedido = urlparse(url).hostname
+    if resp.url.host and resp.url.host != host_pedido and _MARCA_LOGIN.search(str(resp.url)):
+        log.warning(
+            "link_login_wall",
+            url=url,
+            redirecionado_para=str(resp.url),
+            dica=(
+                "serviço autenticado: o HTTP devolveu tela de login. Configure o "
+                "server MCP correspondente (ex: atlassian p/ Confluence) para o "
+                "agente ler o conteúdo real."
+            ),
+        )
+        return None
+
+    texto = resp.text
+    if _parece_html(texto, resp.headers.get("content-type", "")):
+        texto = _extrair_texto_html(texto)
+    if len(texto) > _MAX_BYTES:
+        log.warning("link_truncado", url=url, tamanho=len(texto), limite=_MAX_BYTES)
+        texto = texto[:_MAX_BYTES]
+    return texto
 
 
 def _coletar_links(links: list[str], fetcher: Fetcher) -> list[FonteConteudo]:
